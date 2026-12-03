@@ -156,7 +156,7 @@
     window.addEventListener('scroll', updateActiveNav, { passive: true });
     updateActiveNav();
 
-    // Direct Hash Navigation (fresh load, refresh, hashchange, and sticky-header offset)
+    // Direct Hash Navigation (smooth scroll from top on fresh load, refresh, and hashchange)
     const LEGACY_HASH_ALIASES = {
         'sales-project': 'sales-analysis',
         'marketing-project': 'marketing-analytics',
@@ -172,41 +172,57 @@
         }
         const canonicalId = LEGACY_HASH_ALIASES[id] || id;
         const element = document.getElementById(canonicalId);
-        return element ? { id: canonicalId, element, isAlias: canonicalId !== id } : null;
+        return element ? { id: canonicalId, element } : null;
     }
 
-    function scrollToHashElement(element, instant) {
+    function getTargetScrollTop(element) {
         const nav = document.querySelector('.site-nav');
         const navHeight = nav ? nav.getBoundingClientRect().height : 72;
         const extraGap = element.classList.contains('case-study') ? 24 : 0;
-        const targetTop = Math.max(
+        return Math.max(
             0,
             Math.round(element.getBoundingClientRect().top + window.scrollY - (navHeight + extraGap))
         );
+    }
 
+    function smoothScrollToElement(element) {
+        const targetTop = getTargetScrollTop(element);
         const prefersReduced =
             window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-        if (instant || prefersReduced) {
-            const root = document.documentElement;
-            const prevBehavior = root.style.scrollBehavior;
-            root.style.scrollBehavior = 'auto';
-            window.scrollTo(0, targetTop);
-            root.style.scrollBehavior = prevBehavior;
-        } else {
-            window.scrollTo({ top: targetTop, behavior: 'smooth' });
-        }
+        window.scrollTo({
+            top: targetTop,
+            behavior: prefersReduced ? 'auto' : 'smooth',
+        });
 
         updateActiveNav();
+        return targetTop;
     }
 
-    const initialTarget = resolveHashTarget(window.location.hash);
+    const capturedHash = window.__initialHash || '';
+    if (capturedHash) {
+        try {
+            delete window.__initialHash;
+        } catch (_err) {
+            window.__initialHash = '';
+        }
+        if (typeof history.replaceState === 'function') {
+            try {
+                history.replaceState(
+                    null,
+                    '',
+                    window.location.pathname + window.location.search + capturedHash
+                );
+            } catch (_err) {}
+        }
+    }
+
+    const initialRawHash = capturedHash || window.location.hash;
+    const initialTarget = resolveHashTarget(initialRawHash);
+
     if (initialTarget) {
         if ('scrollRestoration' in history) {
             history.scrollRestoration = 'manual';
-        }
-        if (initialTarget.isAlias && typeof history.replaceState === 'function') {
-            history.replaceState(null, '', `#${initialTarget.id}`);
         }
 
         let userInteracted = false;
@@ -217,33 +233,50 @@
         window.addEventListener('touchstart', markUserInteracted, { passive: true, once: true });
         window.addEventListener('pointerdown', markUserInteracted, { passive: true, once: true });
 
-        const alignInitialTarget = () => {
-            if (userInteracted) return;
+        let hasScrolledInitially = false;
+        let lastPlannedTop = 0;
+
+        const startSmoothScroll = () => {
+            if (userInteracted || hasScrolledInitially) return;
             const current = resolveHashTarget(window.location.hash);
-            if (current) {
-                scrollToHashElement(current.element, true);
-            }
+            if (!current) return;
+            hasScrolledInitially = true;
+            requestAnimationFrame(() => {
+                if (userInteracted) return;
+                lastPlannedTop = smoothScrollToElement(current.element);
+            });
         };
 
-        requestAnimationFrame(alignInitialTarget);
+        const fontsReady =
+            document.fonts && document.fonts.ready
+                ? Promise.race([
+                      document.fonts.ready,
+                      new Promise((resolve) => setTimeout(resolve, 250)),
+                  ])
+                : Promise.resolve();
 
-        if (document.fonts && document.fonts.ready) {
-            document.fonts.ready.then(() => {
-                requestAnimationFrame(alignInitialTarget);
-            });
-        }
+        fontsReady.then(() => {
+            requestAnimationFrame(startSmoothScroll);
+        });
 
         window.addEventListener('load', () => {
-            setTimeout(alignInitialTarget, 0);
+            if (userInteracted) return;
+            const current = resolveHashTarget(window.location.hash);
+            if (!current) return;
+            if (!hasScrolledInitially) {
+                startSmoothScroll();
+                return;
+            }
+            const settledTop = getTargetScrollTop(current.element);
+            if (Math.abs(settledTop - lastPlannedTop) > 8) {
+                lastPlannedTop = smoothScrollToElement(current.element);
+            }
         });
     }
 
     window.addEventListener('hashchange', () => {
         const target = resolveHashTarget(window.location.hash);
         if (!target) return;
-        if (target.isAlias && typeof history.replaceState === 'function') {
-            history.replaceState(null, '', `#${target.id}`);
-        }
-        scrollToHashElement(target.element, false);
+        smoothScrollToElement(target.element);
     });
 })();

@@ -22,6 +22,17 @@
 
     <!-- Stylesheet -->
     <link rel="stylesheet" href="assets/css/style.css">
+
+    <!-- Prevent instant native fragment jump on direct hash load so main.js scrolls smoothly from top -->
+    <script>
+        if (window.location.hash && window.location.hash.length > 1) {
+            if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+            window.__initialHash = window.location.hash;
+            try {
+                history.replaceState(null, '', window.location.pathname + window.location.search);
+            } catch (_err) {}
+        }
+    </script>
 </head>
 <body>
     <a href="#main-content" class="skip-link">Skip to content</a>
