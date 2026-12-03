@@ -155,4 +155,95 @@
 
     window.addEventListener('scroll', updateActiveNav, { passive: true });
     updateActiveNav();
+
+    // Direct Hash Navigation (fresh load, refresh, hashchange, and sticky-header offset)
+    const LEGACY_HASH_ALIASES = {
+        'sales-project': 'sales-analysis',
+        'marketing-project': 'marketing-analytics',
+    };
+
+    function resolveHashTarget(rawHash) {
+        if (!rawHash || rawHash === '#') return null;
+        let id = rawHash.slice(1);
+        try {
+            id = decodeURIComponent(id);
+        } catch (_err) {
+            // Keep raw id if malformed percent-encoding
+        }
+        const canonicalId = LEGACY_HASH_ALIASES[id] || id;
+        const element = document.getElementById(canonicalId);
+        return element ? { id: canonicalId, element, isAlias: canonicalId !== id } : null;
+    }
+
+    function scrollToHashElement(element, instant) {
+        const nav = document.querySelector('.site-nav');
+        const navHeight = nav ? nav.getBoundingClientRect().height : 72;
+        const extraGap = element.classList.contains('case-study') ? 24 : 0;
+        const targetTop = Math.max(
+            0,
+            Math.round(element.getBoundingClientRect().top + window.scrollY - (navHeight + extraGap))
+        );
+
+        const prefersReduced =
+            window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        if (instant || prefersReduced) {
+            const root = document.documentElement;
+            const prevBehavior = root.style.scrollBehavior;
+            root.style.scrollBehavior = 'auto';
+            window.scrollTo(0, targetTop);
+            root.style.scrollBehavior = prevBehavior;
+        } else {
+            window.scrollTo({ top: targetTop, behavior: 'smooth' });
+        }
+
+        updateActiveNav();
+    }
+
+    const initialTarget = resolveHashTarget(window.location.hash);
+    if (initialTarget) {
+        if ('scrollRestoration' in history) {
+            history.scrollRestoration = 'manual';
+        }
+        if (initialTarget.isAlias && typeof history.replaceState === 'function') {
+            history.replaceState(null, '', `#${initialTarget.id}`);
+        }
+
+        let userInteracted = false;
+        const markUserInteracted = () => {
+            userInteracted = true;
+        };
+        window.addEventListener('wheel', markUserInteracted, { passive: true, once: true });
+        window.addEventListener('touchstart', markUserInteracted, { passive: true, once: true });
+        window.addEventListener('pointerdown', markUserInteracted, { passive: true, once: true });
+
+        const alignInitialTarget = () => {
+            if (userInteracted) return;
+            const current = resolveHashTarget(window.location.hash);
+            if (current) {
+                scrollToHashElement(current.element, true);
+            }
+        };
+
+        requestAnimationFrame(alignInitialTarget);
+
+        if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(() => {
+                requestAnimationFrame(alignInitialTarget);
+            });
+        }
+
+        window.addEventListener('load', () => {
+            setTimeout(alignInitialTarget, 0);
+        });
+    }
+
+    window.addEventListener('hashchange', () => {
+        const target = resolveHashTarget(window.location.hash);
+        if (!target) return;
+        if (target.isAlias && typeof history.replaceState === 'function') {
+            history.replaceState(null, '', `#${target.id}`);
+        }
+        scrollToHashElement(target.element, false);
+    });
 })();
